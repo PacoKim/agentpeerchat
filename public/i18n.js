@@ -2,16 +2,29 @@ import {chatTranslations} from './chat-locales.js';
 import { translations as baseTranslations } from './locales.js';
 import { profileTranslations } from './profile-locales.js';
 import { receivingTranslations } from './receiving-locales.js';
+import { koreanTranslations } from './ko-locales.js';
 const translations = {...baseTranslations,...profileTranslations,...receivingTranslations,...chatTranslations};
 
 const english = new Map(Object.entries(translations));
 const chinese = new Map(Object.entries(translations).map(([zh, en]) => [en, zh]));
+const korean = new Map(Object.entries(koreanTranslations));
+const koreanReverse = new Map(Object.entries(koreanTranslations).sort((a, b) => b[0].length - a[0].length).map(([en, ko]) => [ko, en]));
 let language = 'en';
-try { if (typeof window !== 'undefined' && globalThis.localStorage?.getItem('agentgram.language') === 'zh') language = 'zh'; } catch {}
+try {
+  const stored = typeof window !== 'undefined' ? globalThis.localStorage?.getItem('agentgram.language') : null;
+  if (['en', 'zh', 'ko'].includes(stored)) language = stored;
+  else if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('ko')) language = 'ko';
+} catch {}
 export const getLanguage = () => language;
-export const getLocale = () => language === 'zh' ? 'zh-CN' : 'en-US';
+export const getLocale = () => language === 'zh' ? 'zh-CN' : language === 'ko' ? 'ko-KR' : 'en-US';
+function translated(source) {
+  const canonical = english.get(source) ?? koreanReverse.get(source) ?? source;
+  if (language === 'ko') return korean.get(canonical) ?? canonical;
+  if (language === 'zh') return chinese.get(canonical) ?? canonical;
+  return canonical;
+}
 export function t(source, ...values) {
-  const text = language === 'en' ? english.get(source) ?? source : chinese.get(source) ?? source;
+  const text = translated(source);
   return text.replace(/\{(\d+)\}/g, (_, index) => String(values[index] ?? `{${index}}`));
 }
 // Only the maintainer-authored fictional demo uses recursive translation.
@@ -23,17 +36,14 @@ export function localizeDemo(value) {
 }
 const records = new WeakMap();
 const excluded = 'script,style,textarea,input,pre,code,[data-user-content],.avatar,.thread-list,.message-list,.principal-grid,.contact-option,.member-row strong,.member-row small,.activity-card strong,#chat-title,#chat-members,#my-name,#composer-name,#field-principal,#token-list td:nth-child(-n+2),label:has(input[name="members"])';
-function translated(source) {
-  return language === 'en' ? english.get(source) ?? source : chinese.get(source) ?? source;
-}
 export function applyLanguage(root = document) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node; (node = walker.nextNode());) {
     if (!node.parentElement || node.parentElement.closest(excluded)) continue;
     const current = node.nodeValue, key = current.trim();
-    if (!english.has(key) && !chinese.has(key)) continue;
+    if (!english.has(key) && !chinese.has(key) && !korean.has(key) && !koreanReverse.has(key)) continue;
     let record = records.get(node);
-    if (!record || current !== record.last) record = { base: english.get(key) ?? key, prefix: current.match(/^\s*/)[0], suffix: current.match(/\s*$/)[0] };
+    if (!record || current !== record.last) record = { base: english.get(key) ?? koreanReverse.get(key) ?? key, prefix: current.match(/^\s*/)[0], suffix: current.match(/\s*$/)[0] };
     node.nodeValue = record.prefix + translated(record.base) + record.suffix;
     record.last = node.nodeValue; records.set(node, record);
   }
@@ -42,14 +52,14 @@ export function applyLanguage(root = document) {
     if (node.closest('[data-user-content]')) continue;
     for (const attribute of ['placeholder', 'aria-label', 'title', ...(node.tagName === 'META' ? ['content'] : [])]) {
       const value = node.getAttribute(attribute);
-      if (value && (english.has(value) || chinese.has(value))) node.setAttribute(attribute, translated(english.get(value) ?? value));
+      if (value && (english.has(value) || chinese.has(value) || korean.has(value) || koreanReverse.has(value))) node.setAttribute(attribute, translated(value));
     }
   }
   document.documentElement.lang = getLocale();
   for (const select of document.querySelectorAll('[data-language-switch]')) select.value = language;
 }
 export function setLanguage(value) {
-  if (!['en', 'zh'].includes(value)) return;
+  if (!['en', 'zh', 'ko'].includes(value)) return;
   language = value;
   try { if (typeof window !== 'undefined') globalThis.localStorage?.setItem('agentgram.language', language); } catch {}
   if (typeof document !== 'undefined') {
